@@ -38,28 +38,32 @@ def _chunk_text(
     chunk_size: int,
     overlap: int,
 ) -> list[DocumentChunk]:
-    cleaned = " ".join(text.split())
-    if not cleaned:
+    tokens = text.split()
+    if not tokens:
         return []
 
     chunks: list[DocumentChunk] = []
     start = 0
     idx = 0
     step = max(chunk_size - overlap, 1)
-    while start < len(cleaned):
-        end = min(start + chunk_size, len(cleaned))
-        chunk_text = cleaned[start:end]
+    while start < len(tokens):
+        end = min(start + chunk_size, len(tokens))
+        chunk_text = " ".join(tokens[start:end])
         chunks.append(
             DocumentChunk(
                 id=f"{source.name}:{idx}",
                 source=str(source),
                 text=chunk_text,
-                metadata={"chunk_index": idx, "start": start, "end": end},
+                metadata={
+                    "chunk_index": idx,
+                    "start_token": start,
+                    "end_token": end,
+                    "source_name": source.name,
+                },
             )
         )
-        if end == len(cleaned):
+        if end == len(tokens):
             break
         start += step
         idx += 1
     return chunks
-

@@ -5,4 +5,4 @@ __pycache__/
 data/vector_store/
 data/memory.sqlite
 data/reports/
-
+data/chunks.json

@@ -1,69 +1,74 @@
-import math
 import re
-from collections import Counter
 
+from rank_bm25 import BM25Okapi
+
+from deep_research_agent.config import Settings
 from deep_research_agent.schema import DocumentChunk, RetrievalResult
 
 
 class HybridRetriever:
-    def __init__(self, chunks: list[DocumentChunk]) -> None:
+    def __init__(self, chunks: list[DocumentChunk], settings: Settings) -> None:
         self.chunks = chunks
         self.tokenized = [_tokenize(chunk.text) for chunk in chunks]
-        self.avgdl = sum(len(doc) for doc in self.tokenized) / max(len(self.tokenized), 1)
-        self.df = Counter(term for doc in self.tokenized for term in set(doc))
+        self.settings = settings
+        self.bm25 = BM25Okapi(self.tokenized) if chunks else None
 
     def search(self, query: str, dense_results: list[RetrievalResult], k: int) -> list[RetrievalResult]:
-        scores: dict[str, RetrievalResult] = {}
-        for rank, result in enumerate(dense_results):
-            weighted = 0.55 * _rank_score(rank)
-            scores[result.chunk.id] = RetrievalResult(
-                chunk=result.chunk,
-                score=weighted,
-                reason=f"dense:{result.reason}",
+        return self.hybrid_search(query, dense_results, k)
+
+    def bm25_search(self, query: str, k: int) -> list[RetrievalResult]:
+        if not self.bm25:
+            return []
+        scores = self.bm25.get_scores(_tokenize(query))
+        ranked_indices = sorted(range(len(scores)), key=lambda idx: scores[idx], reverse=True)[:k]
+        return [
+            RetrievalResult(
+                chunk=self.chunks[idx],
+                score=float(scores[idx]),
+                reason="bm25",
+                rank=rank + 1,
             )
+            for rank, idx in enumerate(ranked_indices)
+            if scores[idx] > 0
+        ]
 
-        bm25_scores = self._bm25_scores(_tokenize(query))
-        ranked_indices = sorted(range(len(bm25_scores)), key=lambda idx: bm25_scores[idx], reverse=True)[:k]
-        for rank, idx in enumerate(ranked_indices):
-            if bm25_scores[idx] > 0:
-                chunk = self.chunks[idx]
-                current = scores.get(chunk.id)
-                weighted = 0.45 * _rank_score(rank)
-                if current:
-                    current.score += weighted
-                    current.reason = f"hybrid({current.reason}+bm25)"
-                else:
-                    scores[chunk.id] = RetrievalResult(
-                        chunk=chunk,
-                        score=weighted,
-                        reason="bm25",
-                    )
+    def hybrid_search(self, query: str, dense_results: list[RetrievalResult], k: int) -> list[RetrievalResult]:
+        bm25_results = self.bm25_search(query, k)
+        scores: dict[str, float] = {}
+        chunks: dict[str, DocumentChunk] = {}
+        reasons: dict[str, list[str]] = {}
 
-        return sorted(scores.values(), key=lambda item: item.score, reverse=True)[:k]
+        for result in dense_results:
+            _add_rrf(scores, chunks, reasons, result, self.settings.rrf_k)
+        for result in bm25_results:
+            _add_rrf(scores, chunks, reasons, result, self.settings.rrf_k)
 
-    def _bm25_scores(self, query_tokens: list[str]) -> list[float]:
-        scores = []
-        total_docs = max(len(self.tokenized), 1)
-        k1 = 1.5
-        b = 0.75
-        for doc in self.tokenized:
-            freqs = Counter(doc)
-            score = 0.0
-            doc_len = max(len(doc), 1)
-            for term in query_tokens:
-                if term not in freqs:
-                    continue
-                idf = math.log(1 + (total_docs - self.df[term] + 0.5) / (self.df[term] + 0.5))
-                numerator = freqs[term] * (k1 + 1)
-                denominator = freqs[term] + k1 * (1 - b + b * doc_len / max(self.avgdl, 1))
-                score += idf * numerator / denominator
-            scores.append(score)
-        return scores
+        combined = [
+            RetrievalResult(
+                chunk=chunks[chunk_id],
+                score=score,
+                reason="+".join(sorted(set(reasons[chunk_id]))),
+                rank=rank + 1,
+            )
+            for rank, (chunk_id, score) in enumerate(
+                sorted(scores.items(), key=lambda item: item[1], reverse=True)[:k]
+            )
+        ]
+        return combined
+
+
+def _add_rrf(
+    scores: dict[str, float],
+    chunks: dict[str, DocumentChunk],
+    reasons: dict[str, list[str]],
+    result: RetrievalResult,
+    rrf_k: int,
+) -> None:
+    rank = result.rank or 1
+    scores[result.chunk.id] = scores.get(result.chunk.id, 0.0) + 1.0 / (rrf_k + rank)
+    chunks[result.chunk.id] = result.chunk
+    reasons.setdefault(result.chunk.id, []).append(result.reason)
 
 
 def _tokenize(text: str) -> list[str]:
     return [token.lower() for token in re.findall(r"[A-Za-z0-9_]+", text) if len(token) > 2]
-
-
-def _rank_score(rank: int) -> float:
-    return 1.0 / (rank + 1)

@@ -53,8 +53,6 @@ class OpenAILLM(LLMClient):
 
 
 def build_llm(settings: Settings) -> LLMClient:
-    if settings.llm_provider.lower() == "openai":
-        if not settings.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is required when provider is openai.")
-        return OpenAILLM(settings.openai_api_key, settings.openai_model)
-    return OfflineLLM()
+    if not settings.openai_api_key:
+        raise ValueError("OPENAI_API_KEY is required for planner, synthesis, critique, and RAGAS.")
+    return OpenAILLM(settings.openai_api_key, settings.openai_model)

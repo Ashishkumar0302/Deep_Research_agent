@@ -16,6 +16,7 @@ class RetrievalResult:
     chunk: DocumentChunk
     score: float
     reason: str
+    rank: int = 0
 
 
 @dataclass
@@ -38,6 +39,7 @@ class Critique:
     missing_angles: list[str] = field(default_factory=list)
     reasoning_risks: list[str] = field(default_factory=list)
     overall_confidence: float = 0.0
+    needs_revision: bool = False
 
 
 @dataclass
@@ -50,10 +52,18 @@ class EvaluationReport:
 
 class AgentState(TypedDict, total=False):
     query: str
+    retrieval_mode: str
+    use_rerank: bool
+    use_critique: bool
+    revision_count: int
     plan: list[ResearchTask]
+    dense_results: list[RetrievalResult]
+    hybrid_results: list[RetrievalResult]
     retrieved: list[RetrievalResult]
+    contexts: list[str]
     notes: list[str]
     claims: list[Claim]
+    draft_report: str
     critique: Critique
     evaluation: EvaluationReport
     final_report: str
